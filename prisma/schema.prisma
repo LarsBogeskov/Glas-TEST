@@ -1,0 +1,372 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ──────────────────────────────────────────────
+// USERS & AUTH
+// ──────────────────────────────────────────────
+
+model User {
+  id             String    @id @default(cuid())
+  email          String    @unique
+  name           String?
+  phone          String?
+  address        String?
+  hashedPassword String
+  role           Role      @default(CUSTOMER)
+
+  // GDPR
+  gdprConsent      Boolean   @default(false)
+  gdprConsentAt    DateTime?
+  marketingConsent Boolean   @default(false)
+  dataDeletedAt    DateTime?
+
+  // NextAuth
+  emailVerified DateTime?
+  image         String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  cases        Case[]
+  cars         Car[]
+  appointments Appointment[]
+  chatSessions ChatSession[]
+  auditLogs    AuditLog[]
+  accounts     Account[]
+  sessions     Session[]
+}
+
+enum Role {
+  CUSTOMER
+  WORKSHOP_ADMIN
+  ADMIN
+  SUPER_ADMIN
+}
+
+// NextAuth adaptor models
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ──────────────────────────────────────────────
+// WORKSHOPS
+// ──────────────────────────────────────────────
+
+model Workshop {
+  id         String  @id @default(cuid())
+  name       String
+  address    String
+  city       String
+  zip        String
+  phone      String?
+  email      String?
+  department String?
+  isActive   Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  cases        Case[]
+  appointments Appointment[]
+  capacities   WorkshopCapacity[]
+  quotes       Quote[]
+}
+
+model WorkshopCapacity {
+  id             String   @id @default(cuid())
+  workshopId     String
+  date           DateTime
+  totalSlots     Int
+  availableSlots Int
+
+  workshop Workshop @relation(fields: [workshopId], references: [id])
+
+  updatedAt DateTime @updatedAt
+
+  @@unique([workshopId, date])
+}
+
+// ──────────────────────────────────────────────
+// CARS
+// ──────────────────────────────────────────────
+
+model Car {
+  id           String  @id @default(cuid())
+  licensePlate String
+  make         String?
+  model        String?
+  year         Int?
+  vin          String?
+  userId       String
+
+  user  User   @relation(fields: [userId], references: [id])
+  cases Case[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ──────────────────────────────────────────────
+// CASES (SAGER)
+// ──────────────────────────────────────────────
+
+model Case {
+  id             String     @id @default(cuid())
+  caseNumber     String     @unique
+  userId         String
+  workshopId     String?
+  carId          String?
+  status         CaseStatus @default(RECEIVED)
+  description    String?
+  insuranceCase  Boolean    @default(false)
+  insuranceRef   String?
+  estimatedReady DateTime?
+  actualReady    DateTime?
+  notes          String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user          User               @relation(fields: [userId], references: [id])
+  workshop      Workshop?          @relation(fields: [workshopId], references: [id])
+  car           Car?               @relation(fields: [carId], references: [id])
+  appointments  Appointment[]
+  workOrders    WorkOrder[]
+  statusHistory CaseStatusHistory[]
+}
+
+enum CaseStatus {
+  RECEIVED       // Modtaget
+  ASSESSED       // Vurderet
+  AWAITING_APPROVAL // Afventer godkendelse
+  IN_PROGRESS    // I gang
+  WAITING_PARTS  // Afventer dele
+  QUALITY_CHECK  // Kvalitetskontrol
+  READY          // Klar til afhentning
+  DELIVERED      // Afleveret
+}
+
+model CaseStatusHistory {
+  id        String     @id @default(cuid())
+  caseId    String
+  status    CaseStatus
+  note      String?
+  createdBy String?
+
+  createdAt DateTime @default(now())
+
+  case Case @relation(fields: [caseId], references: [id])
+}
+
+// ──────────────────────────────────────────────
+// APPOINTMENTS (TIDER)
+// ──────────────────────────────────────────────
+
+model Appointment {
+  id          String            @id @default(cuid())
+  userId      String
+  workshopId  String
+  caseId      String?
+  type        AppointmentType
+  scheduledAt DateTime
+  duration    Int               @default(60) // minutes
+  notes       String?
+  status      AppointmentStatus @default(PENDING)
+
+  // Lånebil options
+  loanCar       Boolean @default(false)
+  loanCarExcess Boolean @default(false) // buy out excess
+
+  // On-behalf (admin booking for customer by phone)
+  bookedByAdminId String?
+  bookedByPhone   Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user     User     @relation(fields: [userId], references: [id])
+  workshop Workshop @relation(fields: [workshopId], references: [id])
+  case     Case?    @relation(fields: [caseId], references: [id])
+}
+
+enum AppointmentType {
+  INITIAL_ASSESSMENT // Indledende vurdering
+  REPAIR_START       // Reparation start
+  PICKUP             // Afhentning
+  ADDITIONAL_WORK    // Ekstra arbejde
+  PHONE_CALL         // Telefonisk
+}
+
+enum AppointmentStatus {
+  PENDING
+  CONFIRMED
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+// ──────────────────────────────────────────────
+// WORK ORDERS (ORDRER)
+// ──────────────────────────────────────────────
+
+model WorkOrder {
+  id          String          @id @default(cuid())
+  caseId      String
+  description String
+  quantity    Int             @default(1)
+  unitPrice   Float?
+  totalPrice  Float?
+  status      WorkOrderStatus @default(PENDING)
+  approvedBy  String?
+  approvedAt  DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  case Case @relation(fields: [caseId], references: [id])
+}
+
+enum WorkOrderStatus {
+  PENDING    // Afventer kundens godkendelse
+  APPROVED   // Godkendt
+  REJECTED   // Afvist
+  COMPLETED  // Udført
+}
+
+// ──────────────────────────────────────────────
+// QUOTES / TILBUD
+// ──────────────────────────────────────────────
+
+model Quote {
+  id          String   @id @default(cuid())
+  workshopId  String?
+  department  String?
+  title       String
+  description String?
+  content     String   // JSON stored as string for SQLite
+  validFrom   DateTime
+  validTo     DateTime
+  isActive    Boolean  @default(true)
+  createdBy   String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  workshop Workshop? @relation(fields: [workshopId], references: [id])
+}
+
+// ──────────────────────────────────────────────
+// CHAT (AI Chatbot)
+// ──────────────────────────────────────────────
+
+model ChatSession {
+  id        String @id @default(cuid())
+  userId    String
+
+  // GDPR/AI Act: consent must be explicit
+  aiConsent   Boolean   @default(false)
+  aiConsentAt DateTime?
+
+  createdAt DateTime @default(now())
+
+  user     User          @relation(fields: [userId], references: [id])
+  messages ChatMessage[]
+}
+
+model ChatMessage {
+  id        String @id @default(cuid())
+  sessionId String
+  role      String // 'user' | 'assistant'
+  content   String
+
+  // AI Act: flag AI-generated responses
+  isAiGenerated Boolean @default(false)
+
+  createdAt DateTime @default(now())
+
+  session ChatSession @relation(fields: [sessionId], references: [id])
+}
+
+// ──────────────────────────────────────────────
+// AUDIT LOG
+// ──────────────────────────────────────────────
+
+model AuditLog {
+  id        String  @id @default(cuid())
+  userId    String?
+  action    String  // e.g. "CASE_STATUS_UPDATED", "APPOINTMENT_CREATED"
+  entity    String? // e.g. "Case", "Appointment"
+  entityId  String?
+  details   String? // JSON stored as string
+  ipAddress String?
+
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id])
+}
+
+// ──────────────────────────────────────────────
+// GDPR DATA REQUESTS
+// ──────────────────────────────────────────────
+
+model GdprRequest {
+  id          String            @id @default(cuid())
+  userId      String
+  type        GdprRequestType
+  status      GdprRequestStatus @default(PENDING)
+  requestedAt DateTime          @default(now())
+  processedAt DateTime?
+  processedBy String?
+  notes       String?
+}
+
+enum GdprRequestType {
+  DATA_EXPORT    // Ret til indsigt
+  DATA_DELETION  // Ret til sletning
+  DATA_CORRECTION // Ret til berigtigelse
+}
+
+enum GdprRequestStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  REJECTED
+}
