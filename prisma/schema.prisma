@@ -1,0 +1,275 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Auth & Users ────────────────────────────────────────────
+
+enum Role {
+  ADMIN
+  LEADER
+  TECHNICIAN
+  CUSTOMER
+}
+
+model User {
+  id            String    @id @default(cuid())
+  name          String
+  email         String    @unique
+  password      String
+  role          Role      @default(CUSTOMER)
+  phone         String?
+  companyName   String?
+  areaId        String?
+  area          Area?     @relation(fields: [areaId], references: [id])
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  orders        Order[]   @relation("CustomerOrders")
+  employee      Employee?
+
+  @@map("users")
+}
+
+// ─── Employees ───────────────────────────────────────────────
+
+model Employee {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  phone     String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  schedules AreaSchedule[]
+  leaves    EmployeeLeave[]
+  orders    Order[]
+  routes    Route[]
+
+  @@map("employees")
+}
+
+model EmployeeLeave {
+  id         String    @id @default(cuid())
+  employeeId String
+  employee   Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  date       DateTime  @db.Date
+  type       LeaveType
+  note       String?
+  createdAt  DateTime  @default(now())
+
+  @@unique([employeeId, date])
+  @@map("employee_leaves")
+}
+
+enum LeaveType {
+  VACATION
+  SICK
+  DAY_OFF
+}
+
+// ─── Areas & Scheduling ─────────────────────────────────────
+
+model Area {
+  id                String   @id @default(cuid())
+  name              String   @unique
+  description       String?
+  releaseDaysBefore Int      @default(3)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  users     User[]
+  schedules AreaSchedule[]
+  orders    Order[]
+
+  @@map("areas")
+}
+
+model AreaSchedule {
+  id         String   @id @default(cuid())
+  areaId     String
+  area       Area     @relation(fields: [areaId], references: [id], onDelete: Cascade)
+  employeeId String
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  dayOfWeek  Int      // 0=Sunday, 1=Monday, ..., 6=Saturday
+
+  @@unique([areaId, employeeId, dayOfWeek])
+  @@map("area_schedules")
+}
+
+// ─── Products ────────────────────────────────────────────────
+
+enum ProductType {
+  GLASS
+  MOUNTING
+  REPAIR
+  ACCESSORY
+}
+
+model Product {
+  id              String      @id @default(cuid())
+  name            String
+  type            ProductType
+  durationMinutes Int         @default(60)
+  price           Float       @default(0)
+  isActive        Boolean     @default(true)
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  orderLines OrderLine[]
+
+  @@map("products")
+}
+
+// ─── Orders ──────────────────────────────────────────────────
+
+enum OrderType {
+  REPLACEMENT
+  CHIP_REPAIR
+}
+
+enum GlassType {
+  WINDSHIELD
+  REAR_WINDOW
+  SIDE_WINDOW
+}
+
+enum TimeSlot {
+  MORNING
+  FORENOON
+  AFTERNOON
+  FULL_DAY
+  CUSTOM
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+model Order {
+  id                String      @id @default(cuid())
+  customerId        String
+  customer          User        @relation("CustomerOrders", fields: [customerId], references: [id])
+  employeeId        String?
+  employee          Employee?   @relation(fields: [employeeId], references: [id])
+  areaId            String?
+  area              Area?       @relation(fields: [areaId], references: [id])
+
+  date              DateTime    @db.Date
+  timeSlot          TimeSlot
+  carReadyAt        String?     // e.g. "08:00"
+  carDoneBy         String?     // e.g. "16:00"
+  isWaitingCustomer Boolean     @default(false)
+  isAtWorkshop      Boolean     @default(true)
+
+  orderType         OrderType
+  glassType         GlassType?
+  weSupplyGlass     Boolean     @default(false)
+
+  address           String?
+  licensePlate      String?
+  carInfo           String?
+  notes             String?
+
+  status            OrderStatus @default(PENDING)
+  completedAt       DateTime?
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+
+  orderLines  OrderLine[]
+  glassOrder  GlassOrder?
+  routeStops  RouteStop[]
+
+  @@map("orders")
+}
+
+model OrderLine {
+  id        String  @id @default(cuid())
+  orderId   String
+  order     Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product @relation(fields: [productId], references: [id])
+  quantity  Int     @default(1)
+  price     Float
+  notes     String?
+
+  @@map("order_lines")
+}
+
+// ─── Glass Orders ────────────────────────────────────────────
+
+enum GlassSupplier {
+  AGC
+  PILKINGTON
+  OTHER
+}
+
+enum GlassOrderStatus {
+  PENDING
+  ORDERED
+  ARRIVED
+}
+
+model GlassOrder {
+  id               String           @id @default(cuid())
+  orderId          String           @unique
+  order            Order            @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  glassType        GlassType
+  supplier         GlassSupplier?
+  supplierFreeText String?
+  status           GlassOrderStatus @default(PENDING)
+  location         String?
+  orderedAt        DateTime?
+  arrivedAt        DateTime?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  @@map("glass_orders")
+}
+
+// ─── Routes ──────────────────────────────────────────────────
+
+model Route {
+  id                    String   @id @default(cuid())
+  employeeId            String
+  employee              Employee @relation(fields: [employeeId], references: [id])
+  date                  DateTime @db.Date
+  totalDistanceKm       Float?
+  totalDriveTimeMinutes Int?
+  isOptimized           Boolean  @default(false)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  stops RouteStop[]
+
+  @@unique([employeeId, date])
+  @@map("routes")
+}
+
+model RouteStop {
+  id                       String    @id @default(cuid())
+  routeId                  String
+  route                    Route     @relation(fields: [routeId], references: [id], onDelete: Cascade)
+  orderId                  String
+  order                    Order     @relation(fields: [orderId], references: [id])
+  sequence                 Int
+  estimatedArrival         DateTime?
+  estimatedDeparture       DateTime?
+  driveTimeFromPrevMinutes Int?
+  distanceFromPrevKm       Float?
+  actualArrival            DateTime?
+  actualDeparture          DateTime?
+
+  @@unique([routeId, sequence])
+  @@map("route_stops")
+}
